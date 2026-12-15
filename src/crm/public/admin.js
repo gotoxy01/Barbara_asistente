@@ -30,13 +30,14 @@ function show(view) {
     button.classList.toggle('on', button.dataset.view === view);
   });
   $('view-cocina').hidden = view !== 'cocina';
-  for (const name of ['probar', 'uso', 'clientes', 'productos', 'ventas']) {
+  for (const name of ['probar', 'uso', 'clientes', 'productos', 'ventas', 'negocio']) {
     $(`view-${name}`).hidden = name !== view;
   }
   if (view === 'uso') loadUsage();
   if (view === 'clientes') loadCustomers();
   if (view === 'productos') loadProducts();
   if (view === 'ventas') loadSales('day');
+  if (view === 'negocio') loadBusiness().catch((err) => { $('bizStatus').textContent = err.message; });
   if (view === 'probar') loadSimOrder();
   if (view === 'cocina' || view === 'clientes') loadBlocks().catch(() => {});
 }
@@ -98,6 +99,27 @@ $('simReset').addEventListener('click', async () => {
   addBubble('bot', 'Listo. La prueba empieza de cero y el número quedó desbloqueado.');
   await loadSimOrder();
   await loadBlocks();
+});
+
+$('simFile')?.addEventListener('change', async () => {
+  const file = $('simFile').files?.[0];
+  if (!file) return;
+  const data = await new Promise((resolve) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result).split(',')[1] || '');
+    reader.readAsDataURL(file);
+  });
+  try {
+    const result = await api('/api/simulator/media', {
+      method: 'POST',
+      body: JSON.stringify({ phone: $('simPhone').value.trim(), name: $('simName').value.trim(), mime: file.type, data }),
+    });
+    addBubble('user', file.type.startsWith('audio') ? 'Nota de voz' : 'Foto');
+    if (result.reply) addBubble('bot', result.reply);
+    showMenu(result.menu);
+  } catch (err) {
+    addBubble('bot', err.message);
+  }
 });
 
 $('simUnblock').addEventListener('click', async () => {
@@ -179,10 +201,11 @@ async function loadCustomers() {
       <td>${row.orders}</td>
       <td>$${Number(row.spent).toFixed(2)}</td>
       <td>${escapeHtml(address || row.notes || '')}</td>
-      <td>${state}</td>
+      <td>${escapeHtml(row.attention || state)}</td>
       <td>
         <button type="button" data-block="${escapeHtml(row.phone)}">Bloquear</button>
         <button type="button" data-unblock="${escapeHtml(row.phone)}">Desbloquear</button>
+        ${row.attention ? `<button type="button" data-return="${escapeHtml(row.phone)}">Devolver a Bárbara</button>` : ''}
       </td>
     </tr>`;
   }).join('');
@@ -195,20 +218,27 @@ async function loadBlocks() {
   const banner = $('blockBanner');
   if (!banner) return;
   const data = await api('/api/blocks');
-  if (!data.blocks?.length) {
+  const people = await api('/api/customers').catch(() => ({ customers: [] }));
+  const humans = (people.customers || []).filter((row) => row.attention);
+  const blockHtml = (data.blocks || []).map((row) => `<p>+${escapeHtml(row.phone)}: ${escapeHtml(row.notice)}</p>
+    <button type="button" data-unblock="${escapeHtml(row.phone)}">Desbloquear</button>`).join('');
+  const humanHtml = humans.map((row) => `<p>+${escapeHtml(row.phone)}: Atendido por persona</p>
+    <button type="button" data-return="${escapeHtml(row.phone)}">Devolver a Bárbara</button>`).join('');
+  if (!blockHtml && !humanHtml) {
     banner.hidden = true;
     banner.innerHTML = '';
     return;
   }
   banner.hidden = false;
-  banner.innerHTML = data.blocks.map((row) => `<p>+${escapeHtml(row.phone)}: ${escapeHtml(row.notice)}</p>
-    <button type="button" data-unblock="${escapeHtml(row.phone)}">Desbloquear</button>`).join('');
+  banner.innerHTML = blockHtml + humanHtml;
 }
 
 document.getElementById('view-cocina')?.addEventListener('click', async (event) => {
   const phone = event.target?.dataset?.unblock;
-  if (!phone) return;
-  await api(`/api/customers/${phone}/unblock`, { method: 'POST', body: '{}' });
+  const back = event.target?.dataset?.return;
+  if (!phone && !back) return;
+  if (back) await api(`/api/chats/${back}/devolver`, { method: 'POST', body: '{}' });
+  else await api(`/api/customers/${phone}/unblock`, { method: 'POST', body: '{}' });
   await loadBlocks();
 });
 
@@ -218,9 +248,11 @@ setInterval(() => loadBlocks().catch(() => {}), 15000);
 $('customerTable').addEventListener('click', async (event) => {
   const block = event.target.dataset.block;
   const unblock = event.target.dataset.unblock;
-  if (!block && !unblock) return;
-  const phone = block || unblock;
-  await api(`/api/customers/${phone}/${block ? 'block' : 'unblock'}`, { method: 'POST', body: '{}' });
+  const back = event.target.dataset.return;
+  if (!block && !unblock && !back) return;
+  const phone = block || unblock || back;
+  if (back) await api(`/api/chats/${phone}/devolver`, { method: 'POST', body: '{}' });
+  else await api(`/api/customers/${phone}/${block ? 'block' : 'unblock'}`, { method: 'POST', body: '{}' });
   await loadCustomers();
   await loadBlocks();
 });
@@ -247,6 +279,44 @@ async function loadProducts() {
 }
 
 $('productLoad').addEventListener('click', () => loadProducts().catch((err) => { $('ledgerNote').textContent = err.message; }));
+
+async function loadBusiness() {
+  const data = await api('/api/negocio');
+  const sheet = data.sheet || {};
+  $('bizHours').value = sheet.hours || '';
+  $('bizAddress').value = sheet.address || '';
+  $('bizPickup').value = sheet.pickup || '';
+  $('bizPay').value = sheet.payment_methods || '';
+  $('bizReturns').value = sheet.returns_policy || '';
+  $('bizCredit').checked = Boolean(sheet.gives_credit);
+  $('bizZones').value = (sheet.delivery_zones || []).map((zone) => `${zone.zona}:${zone.precio}`).join(', ');
+  $('bizFaq').value = (sheet.faq || []).map((pair) => `${pair.q}|${pair.a}`).join('\n');
+}
+
+$('bizSave')?.addEventListener('click', async () => {
+  const zones = $('bizZones').value.split(',').map((part) => part.trim()).filter(Boolean).map((part) => {
+    const [zona, precio] = part.split(':');
+    return { zona: zona.trim(), precio: Number(precio) };
+  });
+  const faq = $('bizFaq').value.split('\n').map((line) => line.trim()).filter(Boolean).map((line) => {
+    const [q, a] = line.split('|');
+    return { q: (q || '').trim(), a: (a || '').trim() };
+  });
+  await api('/api/negocio', {
+    method: 'PUT',
+    body: JSON.stringify({
+      hours: $('bizHours').value,
+      address: $('bizAddress').value,
+      pickup: $('bizPickup').value,
+      payment_methods: $('bizPay').value,
+      returns_policy: $('bizReturns').value,
+      gives_credit: $('bizCredit').checked,
+      delivery_zones: zones,
+      faq,
+    }),
+  });
+  $('bizStatus').textContent = 'Ficha guardada.';
+});
 
 async function loadSales(range) {
   const data = await api(`/api/ventas?range=${range}`);

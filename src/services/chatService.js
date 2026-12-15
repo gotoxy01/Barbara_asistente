@@ -11,6 +11,9 @@ import { catalogCustomerReply, catalogOverviewText, searchProducts } from './cat
 import { isOperationalTurn } from './orderLifecycle.js';
 import { loadProfileSummary } from './orderBook.js';
 import { tryOperationalTurn } from './operationalTurn.js';
+import { answerFromSheet, getStoreProfile, renderStoreSheet } from './storeSheet.js';
+import { HANDOFF_REPLY, handoffReason, handoffSummary } from './handoff.js';
+import { groundedReply } from './guardrails.js';
 import { openMainMenu, rememberMenu, takeMenuTurn } from './menuFlow.js';
 import { assessFlood, collapseBurst } from './floodControl.js';
 import { recordUsage } from './usage.js';
@@ -126,7 +129,7 @@ function kindLabel(kind) {
 function isPauseExpired(chat) {
   if (!chat) return false;
   if (chat.status === 'SPECIALIST') {
-    const hours = config.specialistAutoResumeHours;
+    const hours = config.specialistAutoResumeHours > 0 ? config.specialistAutoResumeHours : config.handoffTimeoutHours;
     if (!(hours > 0) || !chat.paused_at) return false;
     return Date.now() - chat.paused_at >= hours * 3600 * 1000;
   }
@@ -504,7 +507,19 @@ async function produceReply({ phone, displayName, text, history, isNewConversati
   if (isOnlyGreetingOrControl(text) || isGreeting(text)) {
     const opened = openMainMenu();
     const greet = greetingReply(text, isNewConversation, displayName);
-    opened.menu = { ...opened.menu, body: greet };
+    let memory = '';
+    try {
+      const past = await db.listCustomerOrders(phone);
+      const last = (past || []).find((order) => ['entregado', 'en_logistica', 'pago_verificado'].includes(order.lifecycle) && order.items?.length);
+      if (last) {
+        const items = last.items.slice(0, 4).map((item) => `${item.cantidad} ${item.nombre}`).join(', ');
+        const where = last.address ? ` La dirección que tengo es ${last.address}; confírmela si la uso.` : '';
+        memory = `\n\n¿Le preparo lo mismo de la vez pasada? ${items}.${where}`;
+      }
+    } catch {
+      memory = '';
+    }
+    opened.menu = { ...opened.menu, body: `${greet}${memory}` };
     rememberMenu(phone, opened);
     timings.push({ step: 'Gemini', ms: 0, skipped: true });
     timings.push({ step: 'auditor', ms: 0, skipped: true });
@@ -557,6 +572,38 @@ async function produceReply({ phone, displayName, text, history, isNewConversati
     };
   }
 
+  const sheet = await getStoreProfile();
+  const known = answerFromSheet(text, sheet);
+  const reason = handoffReason(text) || (known?.handoff ? 'no está en la ficha del negocio' : null);
+  if (reason) {
+    await db.setSpecialist(phone, reason);
+    const order = await db.getActiveOrder(phone);
+    await notify(handoffSummary({
+      name: displayName, phone, reason, cart: order?.items, lastMessages: scopedHistory.slice(-4).map((item) => item.content),
+    }), { kind: 'escalate', phone, title: 'Atendido por persona', whatsapp: false });
+    timings.push({ step: 'Gemini', ms: 0, skipped: true });
+    return {
+      reply: HANDOFF_REPLY,
+      escalated: true,
+      paused: true,
+      productContext: 'Pase a una persona.',
+      timings: closeTimings(),
+      summary: summarizeTurns(scopedHistory),
+      motivo: reason,
+    };
+  }
+  if (known?.answer) {
+    timings.push({ step: 'Gemini', ms: 0, skipped: true });
+    return {
+      reply: known.answer,
+      escalated: false,
+      paused: false,
+      productContext: 'Ficha del negocio, sin modelo.',
+      timings: closeTimings(),
+      summary: summarizeTurns(scopedHistory),
+    };
+  }
+
   const products = await buildProductContext(scopedHistory, bcv, text);
   mark = lap('catálogo', mark);
   const productContext = lightTurn ? products.text : `${products.text}\n${renderDeliveryFees(bcv)}`;
@@ -564,6 +611,7 @@ async function produceReply({ phone, displayName, text, history, isNewConversati
   const tools = createOrderTools({ phone, name: displayName, bcv, notify, customerText });
   const systemPrompt = buildSystemPrompt({
     name: displayName, phone, productContext, orderContext: await renderOrderContext(phone, bcv), isNewConversation, customerProfile,
+    storeSheet: renderStoreSheet(sheet),
   });
 
   let reply;
@@ -575,7 +623,7 @@ async function produceReply({ phone, displayName, text, history, isNewConversati
   try {
     verbose(`Contexto listo en ${Date.now() - turnStarted} ms. Llamando a Gemini${lightTurn ? ' (sin herramientas ni auditor)' : ''}.`);
     if (onWait) await onWait('modelo');
-    const result = await generateBarbaraReply(systemPrompt, scopedHistory, lightTurn ? undefined : tools);
+    const result = await generateBarbaraReply(systemPrompt, scopedHistory.slice(-8), lightTurn ? undefined : tools);
     if (!test && result.usage?.calls) {
       await recordUsage({
         phone, kind: 'gemini', calls: result.usage.calls,
@@ -628,6 +676,7 @@ async function produceReply({ phone, displayName, text, history, isNewConversati
       escalated = false;
       decision.reason = null;
     }
+    reply = groundedReply(reply, toolCalls);
     model = result.model;
     salesMeta = {
       producto: result.producto || null,

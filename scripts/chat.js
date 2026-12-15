@@ -97,7 +97,7 @@ while (true) {
     }
     continue;
   }
-  if (command === 'reanudar') {
+  if (command === 'reanudar' || command === 'listo') {
     await resumeChat(phone);
     console.log('(Bárbara reactivada. Escriba "reanudar" o "#reanudar" si vuelve a quedar en pausa.)\n');
     continue;

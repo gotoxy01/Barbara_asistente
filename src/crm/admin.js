@@ -9,6 +9,8 @@ import { applyAction } from '../services/orderBook.js';
 import { getBcvRate } from '../services/bcvService.js';
 import { monthRange, usageCsv, usageReport, zonedMidnight } from '../services/usage.js';
 import { blockNotice } from '../services/floodControl.js';
+import { getStoreProfile, saveStoreProfile } from '../services/storeSheet.js';
+import { mediaToCustomerText } from '../services/mediaService.js';
 import { config } from '../config.js';
 
 function digits(value) {
@@ -113,9 +115,50 @@ export function registerAdminRoutes(app) {
     res.json({ blocks });
   });
 
+  app.get('/api/negocio', async (_req, res) => {
+    res.json({ sheet: await getStoreProfile() });
+  });
+
+  app.put('/api/negocio', async (req, res) => {
+    const sheet = await saveStoreProfile(req.body || {});
+    res.json({ sheet });
+  });
+
+  app.post('/api/chats/:phone/devolver', async (req, res) => {
+    const phone = digits(req.params.phone);
+    if (phone.length < 10) return res.status(400).json({ error: 'Teléfono inválido' });
+    await db.upsertChat(phone, null);
+    await db.resumeChat(phone);
+    res.json({ ok: true });
+  });
+
+  app.post('/api/simulator/media', async (req, res) => {
+    const phone = digits(req.body?.phone || '580000000000');
+    const parsed = await mediaToCustomerText({
+      mimeType: req.body?.mime,
+      data: req.body?.data,
+      read: async (file) => {
+        if (req.body?.transcript) return req.body.transcript;
+        if (String(file.mimeType || '').startsWith('audio')) {
+          const { transcribeAudio } = await import('../services/aiService.js');
+          return transcribeAudio(file);
+        }
+        const { readCustomerImage } = await import('../services/aiService.js');
+        return readCustomerImage(file);
+      },
+    });
+    if (!parsed.ok) return res.json({ prueba: true, reply: parsed.text, menu: null });
+    const result = await handleCustomerMessage(
+      { phone, name: req.body?.name || 'Cliente de prueba', text: parsed.text },
+      { notify: async () => {}, test: true },
+    );
+    return res.json({ prueba: true, reply: result.reply, menu: result.menu || null, text: parsed.text });
+  });
+
   app.get('/api/customers', async (_req, res) => {
     const { rows } = await query(`
       SELECT c.wa_id AS phone, c.full_name AS name,
+             (SELECT conv.status FROM conversations conv WHERE conv.contact_id = c.id AND conv.status <> 'CLOSED' ORDER BY conv.updated_at DESC LIMIT 1) AS status,
              p.fulfillment, p.addresses, p.notes,
              COUNT(o.id)::int AS orders,
              COALESCE(SUM(CASE WHEN o.lifecycle IN ('pago_verificado', 'en_logistica', 'entregado') THEN o.total_usd ELSE 0 END), 0) AS spent,
@@ -141,6 +184,7 @@ export function registerAdminRoutes(app) {
         spent: Number(row.spent) || 0,
         lastAt: row.last_at == null ? null : Number(row.last_at),
         blocked: blocked.get(row.phone) || null,
+        attention: row.status === 'SPECIALIST' ? 'Atendido por persona' : '',
       })),
     });
   });

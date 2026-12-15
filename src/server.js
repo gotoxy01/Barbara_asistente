@@ -110,8 +110,24 @@ async function messageToText(message) {
   switch (message.type) {
     case 'text':
       return message.text?.body ?? '';
-    case 'image':
-      return `[El cliente adjuntó una imagen${message.image?.id ? ` id:${message.image.id}` : ''}${message.image?.caption ? ` con el texto: "${message.image.caption}"` : ''}]`;
+    case 'image': {
+      if (message.image?.id) {
+        try {
+          const file = await downloadMedia(message.image.id);
+          const { mediaToCustomerText } = await import('./services/mediaService.js');
+          const { readCustomerImage } = await import('./services/aiService.js');
+          const parsed = await mediaToCustomerText({
+            mimeType: file.mimeType || 'image/jpeg',
+            data: file.data,
+            read: readCustomerImage,
+          });
+          if (parsed.ok) return parsed.text;
+        } catch {
+          /* si la foto no se lee, se le pide el texto */
+        }
+      }
+      return `[El cliente adjuntó una imagen${message.image?.caption ? ` con el texto: "${message.image.caption}"` : ''}. No se pudo leer; pídale que la escriba.]`;
+    }
     case 'document':
       return `[El cliente adjuntó un documento${message.document?.filename ? ` llamado "${message.document.filename}"` : ''}${message.document?.caption ? ` con el texto: "${message.document.caption}"` : ''}]`;
     case 'audio':

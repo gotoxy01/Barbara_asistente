@@ -32,6 +32,7 @@
       <button type="button" class="tab" data-view="clientes">Clientes</button>
       <button type="button" class="tab" data-view="productos">Productos</button>
       <button type="button" class="tab" data-view="ventas">Ventas</button>
+      <button type="button" class="tab" data-view="negocio">Mi negocio</button>
     </nav>
 
     <div id="view-cocina">
@@ -112,6 +113,7 @@
           </form>
           <div class="row">
             <button type="button" id="simPin" class="btn-ghost">Enviar ubicación de prueba</button>
+            <label class="btn-ghost">Nota o foto <input id="simFile" type="file" accept="audio/*,image/*" hidden /></label>
           </div>
         </div>
         <div class="panel">
@@ -166,6 +168,23 @@
         <h3>Ajustes pendientes de pasar a la caja</h3>
         <p id="ledgerNote" class="meta"></p>
         <div id="ledgerTable"></div>
+      </div>
+    </section>
+
+    <section id="view-negocio" class="admin-view" hidden>
+      <div class="panel">
+        <h2>Mi negocio</h2>
+        <p class="meta">Bárbara solo responde estos datos. Si no están aquí, pasa el chat a una persona.</p>
+        <label>Horario <input id="bizHours" /></label>
+        <label>Dirección <input id="bizAddress" /></label>
+        <label>Retiro <input id="bizPickup" /></label>
+        <label>Cómo se paga <input id="bizPay" /></label>
+        <label>Cambios y devoluciones <input id="bizReturns" /></label>
+        <label><input id="bizCredit" type="checkbox" /> Damos crédito</label>
+        <label>Zonas de delivery (zona:precio, separadas por coma) <input id="bizZones" placeholder="Lecumberry:1.50, Centro:2" /></label>
+        <label>Preguntas (una por línea, pregunta|respuesta) <textarea id="bizFaq" rows="4"></textarea></label>
+        <button type="button" id="bizSave" class="btn-go">Guardar ficha</button>
+        <p id="bizStatus" class="meta"></p>
       </div>
     </section>
 

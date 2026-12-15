@@ -43,9 +43,15 @@ export function greetingForNow(date = new Date()) {
  * reutilizar el prefijo en caché (caché implícita) y responder más rápido.
  * @param {{ name?: string, phone?: string, productContext: string, orderContext?: string }} session
  */
-export function buildSystemPrompt({ name, phone, productContext, orderContext, isNewConversation = false, customerProfile = '' }) {
+export function buildSystemPrompt({ name, phone, productContext, orderContext, isNewConversation = false, customerProfile = '', storeSheet = '' }) {
   const staticPart = BARBARA_PROMPT.replace(KNOWLEDGE_BASE_MARKER, BUSINESS_INFO);
   const dynamicPart = [
+    `## Tono y límites de este turno
+Hable corto, como vendedora de bodega en Venezuela, de usted, con el nombre del cliente si lo sabe. Un emoji ligero basta. Si le preguntan si es una persona, diga que es la asistente virtual de Abasto Los Cuchos. Un solo mensaje por turno.
+No diga un precio ni un stock que no haya devuelto una herramienta. No confirme pagos: eso lo hace el asesor con #pagado. No prometa tiempos de entrega que no estén en la ficha del negocio.
+Si no está en la ficha ni en el catálogo, o el cliente pide una persona, responda exactamente: "Déjeme consultarlo con un compañero, ya le escribe 🙏" y marque requiere_especialista.
+Antes de la boleta, muestre el pedido completo y pregunte si lo confirma. En un pedido de varios productos use anotar_pedido con el texto del cliente; no calcule el total usted.
+${storeSheet ? `## Ficha del negocio\n${storeSheet}\nResponda horarios, dirección, pagos, crédito, cambios y delivery solo con esta ficha. Si no está, no lo invente.` : ''}`,
     CATALOG_SECTION.replace('{CONTEXTO_PRODUCTOS}', productContext),
     ORDER_SECTION.replace('{PEDIDO_ACTUAL}', orderContext || 'El cliente aún no tiene productos en su pedido.'),
     customerProfile
@@ -283,6 +289,28 @@ export async function transcribeAudio({ mimeType, data }) {
     config: { temperature: 0 },
   }), turn);
 
+  const text = (response.text || '').trim();
+  return !text || text.includes('[inaudible]') ? null : text;
+}
+
+const IMAGE_LIST_PROMPT =
+  'Lee la lista escrita o la foto de productos de un cliente de una bodega en Venezuela. ' +
+  'Devuelve solo el pedido en una línea, como lo diría el cliente. Si no se lee, devuelve exactamente: [inaudible]';
+
+/** Lee una foto (lista escrita a mano o productos) y la deja como texto. */
+export async function readCustomerImage({ mimeType, data }) {
+  const turn = { model: config.gemini.model };
+  const response = await withRetries((model) => getClient().models.generateContent({
+    model,
+    contents: [{
+      role: 'user',
+      parts: [
+        { inlineData: { mimeType: mimeType.split(';')[0].trim() || 'image/jpeg', data } },
+        { text: IMAGE_LIST_PROMPT },
+      ],
+    }],
+    config: { temperature: 0 },
+  }), turn);
   const text = (response.text || '').trim();
   return !text || text.includes('[inaudible]') ? null : text;
 }

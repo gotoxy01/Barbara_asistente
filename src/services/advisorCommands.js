@@ -260,6 +260,7 @@ export async function handleAdvisorCommand(body, { quotedBody } = {}) {
       await db.setSpecialist(phone);
       await ack(`⏸️ +${phone} quedó con el especialista. Bárbara no responde hasta #reanudar.`);
       return true;
+    case 'listo':
     case 'reanudar':
       if (!phone) break;
       await db.upsertChat(phone, null);

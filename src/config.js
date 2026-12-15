@@ -71,6 +71,7 @@ export const config = {
   advisorPhone: (process.env.ADVISOR_PHONE || '').replace(/\D/g, ''),
   // Horas para volver sola de SPECIALIST a BOT. 0 = se queda callada hasta #reanudar.
   specialistAutoResumeHours: Number(process.env.SPECIALIST_AUTO_RESUME_HOURS ?? 0),
+  handoffTimeoutHours: Number(process.env.HANDOFF_TIMEOUT_HOURS ?? 2),
   // Se conserva por compatibilidad; el pase a especialista ya no usa este plazo.
   pauseHours: Number(process.env.BOT_PAUSE_HOURS || 12),
   confidenceThreshold: Number(process.env.CONFIDENCE_THRESHOLD ?? 85),

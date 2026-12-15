@@ -9,13 +9,15 @@ import {
   parsePaymentReport,
 } from './orderLifecycle.js';
 import { isAddIntent, isOrderStatusQuestion } from './customerText.js';
-import { searchProducts } from './catalogService.js';
+import { getProducts, searchProducts } from './catalogService.js';
 import {
+  computeTotals,
   createOrderTools,
   expandCustomerReply,
   pendingWeighItems,
   planPurchase,
 } from './orderService.js';
+import { applyUtterance, confirmationReply, isOrderConfirmation, isReadyToConfirm, needsFreeText } from './freeTextOrder.js';
 
 /**
  * Dirección, pago, ubicación y “es todo” se resuelven en código.
@@ -26,6 +28,24 @@ export async function tryOperationalTurn({ phone, name, text, bcv, notify }) {
   const location = parseLocation(raw);
   const payment = parsePaymentReport(raw);
   const tools = createOrderTools({ phone, name, bcv, notify, customerText: raw });
+
+  const catalog = getProducts().filter((product) => product.categoria !== 'politica' && product.sku !== 'servicio-delivery');
+  const active = await db.getActiveOrder(phone);
+  const rate = bcv?.rate || 0;
+  const priceTotals = (items, value) => computeTotals(items, value ? { rate: value } : null);
+  if (isReadyToConfirm(raw) && active?.items?.length) {
+    return reply(confirmationReply(active, rate, priceTotals));
+  }
+  if (isOrderConfirmation(raw) && active?.items?.length) {
+    return reply('¿Delivery o retiro en tienda? Si es delivery, escríbame la dirección con el número de casa.');
+  }
+  if (needsFreeText(raw)) {
+    const order = active || await db.getOrCreateActiveOrder(phone);
+    const applied = applyUtterance(raw, catalog, order, rate, priceTotals);
+    order.items = applied.order.items;
+    await db.saveOrder(order);
+    return { reply: applied.reply, toolCalls: applied.toolCalls, escalated: false };
+  }
 
   if (isOrderStatusQuestion(raw)) {
     const order = await db.getActiveOrder(phone);
