@@ -1,7 +1,7 @@
 // Bárbara en la WhatsApp Cloud API oficial de Meta (canal principal).
 // Uso: npm start
 import express from 'express';
-import { assertBusinessConfig, assertDatabaseConfig, assertGeminiConfig, assertWhatsAppConfig, config } from './config.js';
+import { assertBusinessConfig, assertDatabaseConfig, assertGeminiConfig, assertWhatsAppConfig, config, isPanelMode } from './config.js';
 import { startCrmServer } from './crm/server.js';
 import * as db from './db.js';
 import { initDb } from './db.js';
@@ -13,8 +13,10 @@ import { getBcvRate } from './services/bcvService.js';
 import { warnIfDemoCatalog } from './services/catalogService.js';
 import { startCatalogSync } from './services/productSync.js';
 import { completeCustomerTurn, handleCustomerMessage, startResumeLoop } from './services/chatService.js';
-import { voiceNoteToText } from './services/mediaService.js';
+import { MEDIA_FALLBACK, mediaToCustomerText } from './services/mediaService.js';
 import { tryHandleOperatorInbound } from './services/operatorConsoleService.js';
+import { parseInteractive } from './menus.js';
+import { parseAdvisorId } from './services/menuFlow.js';
 import {
   downloadMedia,
   isValidSignature,
@@ -23,25 +25,38 @@ import {
   sendText,
 } from './whatsapp.js';
 
-assertWhatsAppConfig();
+if (!isPanelMode()) assertWhatsAppConfig();
 assertGeminiConfig();
 assertBusinessConfig();
 assertDatabaseConfig();
 await initDb();
-setChannel('cloud');
-setSender((phone, text) => sendText(phone, text));
-setInteractiveSender((phone, payload) => sendInteractiveButtons(phone, payload));
+if (isPanelMode()) {
+  setChannel('panel');
+  setSender(async (phone, text) => {
+    console.log(`[modo prueba] Mensaje no enviado por WhatsApp a +${phone}: ${String(text || '').slice(0, 200)}`);
+  });
+  setInteractiveSender(async (phone, payload) => {
+    console.log(`[modo prueba] Menú no enviado por WhatsApp a +${phone}: ${String(payload?.bodyText || '').slice(0, 160)}`);
+  });
+} else {
+  setChannel('cloud');
+  setSender((phone, text) => sendText(phone, text));
+  setInteractiveSender((phone, payload) => sendInteractiveButtons(phone, payload));
+}
 
-startCrmServer().catch((err) => warn('No se pudo iniciar el CRM:', err.message));
-startCatalogSync();
-startResumeLoop();
+if (!isPanelMode()) {
+  startCrmServer().catch((err) => warn('No se pudo iniciar el CRM:', err.message));
+  startCatalogSync();
+  startResumeLoop();
+}
 
-const inbound = await openInboundQueue({
+const inbound = isPanelMode() ? null : await openInboundQueue({
   windowMs: config.debounceWindowMs,
   onFlush: (phone, items) => processBatch(phone, items),
 });
 
 const app = express();
+if (!isPanelMode()) {
 app.use(express.json({ verify: (req, _res, buf) => { req.rawBody = buf; } }));
 
 app.get('/', (_req, res) => res.send('Bárbara - Abasto Los Cuchos: en línea'));
@@ -95,12 +110,39 @@ async function messageToText(message) {
   switch (message.type) {
     case 'text':
       return message.text?.body ?? '';
-    case 'image':
-      return `[El cliente adjuntó una imagen${message.image?.id ? ` id:${message.image.id}` : ''}${message.image?.caption ? ` con el texto: "${message.image.caption}"` : ''}]`;
+    case 'image': {
+      if (message.image?.id) {
+        try {
+          const file = await downloadMedia(message.image.id);
+          const { readCustomerImage } = await import('./services/aiService.js');
+          const parsed = await mediaToCustomerText({
+            mimeType: file.mimeType || 'image/jpeg',
+            data: file.data,
+            read: readCustomerImage,
+          });
+          if (parsed.ok) return parsed.text;
+        } catch {
+          /* si la foto no se baja, se le pide el texto */
+        }
+      }
+      return message.image?.caption || MEDIA_FALLBACK;
+    }
+    case 'audio': {
+      try {
+        const file = await downloadMedia(message.audio.id);
+        const { transcribeAudio } = await import('./services/aiService.js');
+        const parsed = await mediaToCustomerText({
+          mimeType: file?.mimeType || 'audio/ogg',
+          data: file?.data,
+          read: transcribeAudio,
+        });
+        return parsed.text;
+      } catch {
+        return MEDIA_FALLBACK;
+      }
+    }
     case 'document':
       return `[El cliente adjuntó un documento${message.document?.filename ? ` llamado "${message.document.filename}"` : ''}${message.document?.caption ? ` con el texto: "${message.document.caption}"` : ''}]`;
-    case 'audio':
-      return voiceNoteToText(() => downloadMedia(message.audio.id));
     case 'video':
       return '[El cliente envió un video]';
     case 'location':
@@ -110,7 +152,10 @@ async function messageToText(message) {
     case 'button':
       return message.button?.text ?? '';
     case 'interactive':
-      return message.interactive?.button_reply?.title ?? message.interactive?.list_reply?.title ?? '';
+      return parseInteractive(message)?.id
+        || message.interactive?.button_reply?.title
+        || message.interactive?.list_reply?.title
+        || '';
     default:
       return null;
   }
@@ -119,7 +164,20 @@ async function messageToText(message) {
 async function processAdvisor(message, name) {
   try {
     markAsRead(message.id).catch(() => {});
-    const buttonId = message.interactive?.button_reply?.id || message.button?.payload || null;
+    const buttonId = message.interactive?.button_reply?.id || message.interactive?.list_reply?.id || message.button?.payload || null;
+    const advisorTap = parseAdvisorId(buttonId);
+    if (advisorTap?.command === 'pagado' || advisorTap?.command === 'rechazar') {
+      await handleAdvisorCommand(`#${advisorTap.command} ${advisorTap.orderId}`);
+      await db.markProcessed(message.id);
+      return;
+    }
+    if (advisorTap?.command === 'hay' || advisorTap?.command === 'nohay') {
+      await handleAdvisorCommand(advisorTap.command === 'hay'
+        ? `#hay ${advisorTap.orderId}`
+        : `#nohay ${advisorTap.orderId}`);
+      await db.markProcessed(message.id);
+      return;
+    }
     const text = message.type === 'text'
       ? (message.text?.body ?? '')
       : (message.interactive?.button_reply?.title ?? message.button?.text ?? '');
@@ -168,8 +226,13 @@ async function processBatch(phone, items) {
     console.error(`[${phone}] No se completó el turno; Meta puede reintentarlo:`, err.message ?? err);
   }
 }
+}
 
-app.listen(config.port, () => {
+if (isPanelMode()) {
+  await startCrmServer();
+  startCatalogSync();
+  console.log(`Modo prueba: WhatsApp desconectado. Abra http://${config.crm.host}:${config.crm.port}`);
+} else app.listen(config.port, () => {
   console.log(`Bárbara (Cloud API ${config.whatsapp.apiVersion}) en http://localhost:${config.port}`);
   console.log(`Webhook: http://localhost:${config.port}/webhook`);
   const catalog = warnIfDemoCatalog();

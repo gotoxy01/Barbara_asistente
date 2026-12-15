@@ -87,6 +87,7 @@ async function rememberAddress(phone, order) {
   await db.saveCustomerProfile(phone, {
     fulfillment: order.fulfillment || null,
     addresses: addresses.slice(0, 5),
+    payment_method: (order.payment_reference || order.payment_note) ? 'Pago móvil' : null,
   });
 }
 
@@ -153,5 +154,5 @@ export async function loadProfileSummary(phone, name) {
 }
 
 export async function reloadOpenOrders() {
-  return db.listOpenOrders();
+  return await db.listOpenOrders();
 }
