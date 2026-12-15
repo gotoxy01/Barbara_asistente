@@ -271,6 +271,16 @@ export function reduceMenu(session, input, ctx = {}) {
       mode: 'add',
     });
   }
+  if (id.startsWith('menu:pick:')) {
+    const rest = id.slice('menu:pick:'.length);
+    const split = rest.lastIndexOf(':');
+    const product = findProduct(products, split > 0 ? rest.slice(0, split) : rest);
+    const qty = split > 0 ? Number(rest.slice(split + 1)) || 1 : 1;
+    if (!product) return openSearch(current, products, order);
+    const placed = setItemQty(order, product, qty, 'add');
+    const usd = (Number(product.precio) * qty).toFixed(2);
+    return done(current, afterAddMenu(), `Anoté ${qty} x ${product.nombre} ($ ${usd}).`, placed.order, { mode: 'add', back: 'cats' });
+  }
   if (id.startsWith('menu:sku:')) {
     const product = findProduct(products, id.slice('menu:sku:'.length));
     if (!product) return openSearch(current, products, order);

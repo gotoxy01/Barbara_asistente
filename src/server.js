@@ -13,7 +13,7 @@ import { getBcvRate } from './services/bcvService.js';
 import { warnIfDemoCatalog } from './services/catalogService.js';
 import { startCatalogSync } from './services/productSync.js';
 import { completeCustomerTurn, handleCustomerMessage, startResumeLoop } from './services/chatService.js';
-import { voiceNoteToText } from './services/mediaService.js';
+import { MEDIA_FALLBACK, mediaToCustomerText } from './services/mediaService.js';
 import { tryHandleOperatorInbound } from './services/operatorConsoleService.js';
 import { parseInteractive } from './menus.js';
 import { parseAdvisorId } from './services/menuFlow.js';
@@ -114,7 +114,6 @@ async function messageToText(message) {
       if (message.image?.id) {
         try {
           const file = await downloadMedia(message.image.id);
-          const { mediaToCustomerText } = await import('./services/mediaService.js');
           const { readCustomerImage } = await import('./services/aiService.js');
           const parsed = await mediaToCustomerText({
             mimeType: file.mimeType || 'image/jpeg',
@@ -123,15 +122,27 @@ async function messageToText(message) {
           });
           if (parsed.ok) return parsed.text;
         } catch {
-          /* si la foto no se lee, se le pide el texto */
+          /* si la foto no se baja, se le pide el texto */
         }
       }
-      return `[El cliente adjuntó una imagen${message.image?.caption ? ` con el texto: "${message.image.caption}"` : ''}. No se pudo leer; pídale que la escriba.]`;
+      return message.image?.caption || MEDIA_FALLBACK;
+    }
+    case 'audio': {
+      try {
+        const file = await downloadMedia(message.audio.id);
+        const { transcribeAudio } = await import('./services/aiService.js');
+        const parsed = await mediaToCustomerText({
+          mimeType: file?.mimeType || 'audio/ogg',
+          data: file?.data,
+          read: transcribeAudio,
+        });
+        return parsed.text;
+      } catch {
+        return MEDIA_FALLBACK;
+      }
     }
     case 'document':
       return `[El cliente adjuntó un documento${message.document?.filename ? ` llamado "${message.document.filename}"` : ''}${message.document?.caption ? ` con el texto: "${message.document.caption}"` : ''}]`;
-    case 'audio':
-      return voiceNoteToText(() => downloadMedia(message.audio.id));
     case 'video':
       return '[El cliente envió un video]';
     case 'location':

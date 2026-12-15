@@ -11,13 +11,14 @@ import {
 import { isAddIntent, isOrderStatusQuestion } from './customerText.js';
 import { getProducts, searchProducts } from './catalogService.js';
 import {
-  computeTotals,
   createOrderTools,
   expandCustomerReply,
   pendingWeighItems,
   planPurchase,
 } from './orderService.js';
-import { applyUtterance, confirmationReply, isOrderConfirmation, isReadyToConfirm, needsFreeText } from './freeTextOrder.js';
+import {
+  applyUtterance, confirmationReply, isOrderConfirmation, isReadyToConfirm, isUsualOrderRequest, needsFreeText, repeatUsualOrder,
+} from './freeTextOrder.js';
 
 /**
  * Dirección, pago, ubicación y “es todo” se resuelven en código.
@@ -32,19 +33,33 @@ export async function tryOperationalTurn({ phone, name, text, bcv, notify }) {
   const catalog = getProducts().filter((product) => product.categoria !== 'politica' && product.sku !== 'servicio-delivery');
   const active = await db.getActiveOrder(phone);
   const rate = bcv?.rate || 0;
-  const priceTotals = (items, value) => computeTotals(items, value ? { rate: value } : null);
+  if (isUsualOrderRequest(raw)) {
+    const past = await db.listCustomerOrders(phone);
+    const last = (past || []).find((order) => ['entregado', 'en_logistica', 'pago_verificado'].includes(order.lifecycle) && order.items?.length);
+    if (!last) return reply('Todavía no tengo un pedido anterior suyo. Dígame qué desea y lo anoto.');
+    const profile = await db.getCustomerProfile(phone).catch(() => null);
+    const repeated = repeatUsualOrder(last, profile);
+    const order = active || await db.getOrCreateActiveOrder(phone);
+    order.items = repeated.order.items;
+    order.address = repeated.order.address;
+    order.fulfillment = repeated.order.fulfillment;
+    await db.saveOrder(order);
+    return reply(repeated.reply);
+  }
   if (isReadyToConfirm(raw) && active?.items?.length) {
-    return reply(confirmationReply(active, rate, priceTotals));
+    return reply(confirmationReply(active, rate));
   }
   if (isOrderConfirmation(raw) && active?.items?.length) {
+    if (active.fulfillment === 'pickup') return reply('Listo, queda como retiro en tienda. Cuando me diga que ya es todo, armo la boleta.');
+    if (active.address) return reply(`Listo, uso la dirección ${active.address}. Cuando me diga que ya es todo, armo la boleta.`);
     return reply('¿Delivery o retiro en tienda? Si es delivery, escríbame la dirección con el número de casa.');
   }
   if (needsFreeText(raw)) {
     const order = active || await db.getOrCreateActiveOrder(phone);
-    const applied = applyUtterance(raw, catalog, order, rate, priceTotals);
+    const applied = applyUtterance(raw, catalog, order, rate);
     order.items = applied.order.items;
     await db.saveOrder(order);
-    return { reply: applied.reply, toolCalls: applied.toolCalls, escalated: false };
+    return { reply: applied.reply, menu: applied.menu || null, toolCalls: applied.toolCalls, escalated: false };
   }
 
   if (isOrderStatusQuestion(raw)) {

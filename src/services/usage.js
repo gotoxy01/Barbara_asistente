@@ -51,7 +51,7 @@ function round6(value) {
   return Math.round(value * 1_000_000) / 1_000_000;
 }
 
-const KINDS = new Set(['inbound', 'outbound_bot', 'outbound_seller', 'template', 'gemini', 'embedding']);
+const KINDS = new Set(['inbound', 'outbound_bot', 'outbound_seller', 'template', 'gemini', 'gemini_media', 'embedding']);
 
 export async function recordUsage({
   phone = null,
@@ -89,7 +89,7 @@ function addRow(bucket, row) {
   if (row.kind === 'outbound_bot') bucket.outboundBot += calls;
   if (row.kind === 'outbound_seller') bucket.outboundSeller += calls;
   if (row.kind === 'template') bucket.template += calls;
-  if (row.kind === 'gemini') {
+  if (row.kind === 'gemini' || row.kind === 'gemini_media') {
     bucket.geminiCalls += calls;
     bucket.inputTokens += input;
     bucket.outputTokens += output;

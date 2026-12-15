@@ -77,5 +77,6 @@ export function needsFreeText(text) {
   const parsed = parseUtterance(text);
   if (parsed.action !== 'add') return true;
   if (parsed.clauses.length > 1) return true;
-  return /cuartico|cart[oó]n|docena|kilo|kg/i.test(text);
+  if (/cuartico|cart[oó]n|docena|kilo|kg/i.test(text)) return true;
+  return /^(dame|deme|quiero|ponme|anota|anote|agrega|agregue|m[aá]ndame|mandame|necesito|un|una|uno|dos|tres|cuatro|cinco|\d+)/i.test(String(text || '').trim());
 }

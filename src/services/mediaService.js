@@ -5,8 +5,6 @@ export const MEDIA_FALLBACK = 'No pude leer eso. ¿Me lo escribe, por favor?';
 const MAX_MEDIA_CHARS = 4_000_000;
 
 export const VOICE_PREFIX = '[Nota de voz transcrita]';
-const UNREADABLE_AUDIO =
-  '[El cliente envió una nota de voz que no se pudo entender; pídale amablemente que la repita o que escriba su consulta]';
 
 /**
  * Convierte una nota de voz en el texto que procesará Bárbara.
@@ -29,11 +27,14 @@ export async function mediaToCustomerText({ mimeType, data, read }) {
 export async function voiceNoteToText(download) {
   try {
     const audio = await download();
-    if (!audio?.data) return UNREADABLE_AUDIO;
-    const transcript = await transcribeAudio(audio);
-    return transcript ? `${VOICE_PREFIX} ${transcript}` : UNREADABLE_AUDIO;
+    const parsed = await mediaToCustomerText({
+      mimeType: audio?.mimeType || 'audio/ogg',
+      data: audio?.data,
+      read: transcribeAudio,
+    });
+    return parsed.text;
   } catch (err) {
     console.error('No se pudo transcribir la nota de voz:', err.hint ?? err.message);
-    return UNREADABLE_AUDIO;
+    return MEDIA_FALLBACK;
   }
 }

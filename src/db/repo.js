@@ -614,7 +614,7 @@ export async function setLogistics(phone, reason = null) {
 }
 
 export async function getCustomerProfile(phone) {
-  const { rows } = await query('SELECT wa_id, display_name, fulfillment, notes, addresses FROM customer_profiles WHERE wa_id = $1', [phone]);
+  const { rows } = await query('SELECT wa_id, display_name, fulfillment, notes, addresses, payment_method FROM customer_profiles WHERE wa_id = $1', [phone]);
   return rows[0] || null;
 }
 
@@ -622,13 +622,14 @@ export async function saveCustomerProfile(phone, patch = {}) {
   const current = await getCustomerProfile(phone);
   const addresses = Array.isArray(patch.addresses) ? patch.addresses : (current?.addresses || []);
   await query(`
-    INSERT INTO customer_profiles (wa_id, display_name, fulfillment, notes, addresses, updated_at)
-    VALUES ($1, $2, $3, $4, $5::jsonb, NOW())
+    INSERT INTO customer_profiles (wa_id, display_name, fulfillment, notes, addresses, payment_method, updated_at)
+    VALUES ($1, $2, $3, $4, $5::jsonb, $6, NOW())
     ON CONFLICT (wa_id) DO UPDATE SET
       display_name = COALESCE(EXCLUDED.display_name, customer_profiles.display_name),
       fulfillment = COALESCE(EXCLUDED.fulfillment, customer_profiles.fulfillment),
       notes = COALESCE(EXCLUDED.notes, customer_profiles.notes),
       addresses = EXCLUDED.addresses,
+      payment_method = COALESCE(EXCLUDED.payment_method, customer_profiles.payment_method),
       updated_at = NOW()
   `, [
     phone,
@@ -636,6 +637,7 @@ export async function saveCustomerProfile(phone, patch = {}) {
     patch.fulfillment ?? current?.fulfillment ?? null,
     patch.notes ?? current?.notes ?? null,
     JSON.stringify(addresses),
+    patch.payment_method ?? current?.payment_method ?? null,
   ]);
   return getCustomerProfile(phone);
 }

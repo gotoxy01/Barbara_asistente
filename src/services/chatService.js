@@ -10,6 +10,7 @@ import { getBcvRate } from './bcvService.js';
 import { catalogCustomerReply, catalogOverviewText, searchProducts } from './catalogService.js';
 import { isOperationalTurn } from './orderLifecycle.js';
 import { loadProfileSummary } from './orderBook.js';
+import { usualOrderOffer } from './freeTextOrder.js';
 import { tryOperationalTurn } from './operationalTurn.js';
 import { answerFromSheet, getStoreProfile, renderStoreSheet } from './storeSheet.js';
 import { HANDOFF_REPLY, handoffReason, handoffSummary } from './handoff.js';
@@ -512,9 +513,9 @@ async function produceReply({ phone, displayName, text, history, isNewConversati
       const past = await db.listCustomerOrders(phone);
       const last = (past || []).find((order) => ['entregado', 'en_logistica', 'pago_verificado'].includes(order.lifecycle) && order.items?.length);
       if (last) {
-        const items = last.items.slice(0, 4).map((item) => `${item.cantidad} ${item.nombre}`).join(', ');
-        const where = last.address ? ` La dirección que tengo es ${last.address}; confírmela si la uso.` : '';
-        memory = `\n\n¿Le preparo lo mismo de la vez pasada? ${items}.${where}`;
+        const profile = await db.getCustomerProfile(phone).catch(() => null);
+        const offer = usualOrderOffer(last, profile);
+        if (offer) memory = `\n\n${offer}`;
       }
     } catch {
       memory = '';
@@ -559,8 +560,10 @@ async function produceReply({ phone, displayName, text, history, isNewConversati
     lap('operación', mark);
     timings.push({ step: 'Gemini', ms: 0, skipped: true });
     timings.push({ step: 'auditor', ms: 0, skipped: true });
+    if (fast.menu) rememberMenu(phone, { menu: fast.menu, awaiting: null });
     return {
       reply: enforceBusinessName(fast.reply),
+      menu: fast.menu || null,
       escalated: false,
       paused: false,
       productContext: 'Turno de pedido, sin búsqueda de catálogo.',
