@@ -75,6 +75,7 @@ describe('panel: simulador y uso', { skip, concurrency: 1 }, () => {
       assert.ok(body.menu?.options?.some((row) => row.id === 'menu:productos'));
       assert.equal(String(body.reply).includes('[menu:'), false);
       assert.match(body.reply, /ayudar/i);
+      assert.equal((body.reply.match(/puedo ayudar/gi) || []).length, 1);
 
       await recordUsage({ phone, kind: 'outbound_bot', calls: 3 });
       const month = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Caracas', year: 'numeric', month: '2-digit' }).format(new Date());

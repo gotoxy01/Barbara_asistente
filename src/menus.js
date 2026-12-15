@@ -140,44 +140,122 @@ export function productMenu(products, group, page = 0, rate = 0) {
   return listMenu(page ? `Más productos de ${group}:` : `Productos de ${group}:`, rows);
 }
 
-function exampleOf(product) {
-  const first = String(product?.nombre || '').split(/\s+/)[0].toLowerCase();
-  const brand = String(product?.marca || '').replace(/\./g, '').split(/\s+/)[0].toLowerCase();
-  if (brand && brand !== first) return `${first} ${brand}`;
-  const size = String(product?.presentacion || '').toLowerCase().replace(/\s+/g, '');
-  if (/^\d/.test(size)) return `${first} ${size}`;
-  return first;
+function fold(text) {
+  return String(text || '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
 }
 
-function joinSpanish(list) {
-  if (list.length <= 1) return list[0] || '';
-  return `${list.slice(0, -1).join(', ')} y ${list.at(-1)}`;
+const CATEGORY_EMOJI = [
+  [/granel/, '🧴'],
+  [/viveres/, '🛒'],
+  [/charcut/, '🧀'],
+  [/verdura|fruta/, '🥬'],
+  [/limpieza/, '🧼'],
+  [/ferreter/, '🔧'],
+  [/farmac/, '💊'],
+  [/mascota/, '🐾'],
+];
+
+const CATEGORY_ORDER = [
+  'víveres', 'charcutería', 'verduras y frutas', 'limpieza a granel', 'limpieza',
+  'ferretería', 'farmacia', 'mascotas',
+];
+
+const SPLIT_RULES = [
+  ['Farmacia', /\b(acetaminofen|atamel|loratadina|ibuprofeno|vitamina|omeprazol|curitas?)\b/],
+  ['Limpieza', /\b(cloro|detergente|jabon|axion|suavizante|desinfectante|desengrasante|lavaplato|escoba)\b/],
+  ['Ferretería', /\b(tornillos?|clavos?|bombillos?|martillos?|candados?|pintura|brochas?|destornillador|cintas?|cables?|pegamento|silicona|focos?|alambre|pilas?)\b/],
+];
+
+const NAME_ABBREV = {
+  ace: 'aceite', arr: 'arroz', azc: 'azucar', har: 'harina', caf: 'cafe',
+  pst: 'pasta', lch: 'leche', det: 'detergente',
+};
+
+const STAPLES = {
+  viveres: ['aceite', 'arroz', 'harina', 'azúcar', 'café', 'pasta', 'leche'],
+  charcuteria: ['queso', 'jamón', 'mortadela'],
+  'verduras y frutas': ['tomate', 'papa', 'cebolla', 'plátano', 'cambur'],
+  'limpieza a granel': ['cloro', 'detergente', 'jabón'],
+  limpieza: ['cloro', 'detergente', 'jabón', 'desinfectante'],
+  ferreteria: ['tornillo', 'clavo', 'bombillo', 'martillo'],
+  farmacia: ['acetaminofén', 'ibuprofeno', 'loratadina'],
+  mascotas: ['dog chow', 'gatsy', 'arena'],
+};
+
+function categoryEmoji(name) {
+  const key = fold(name);
+  return CATEGORY_EMOJI.find(([re]) => re.test(key))?.[1] || '•';
 }
 
-/** Un solo mensaje para pedir: categorías y ejemplos salen del catálogo real. */
-export function shoppingPrompt(products) {
-  const groups = new Map();
-  for (const product of products || []) {
-    if (!product?.categoria || product.categoria === 'politica' || product.sku === 'servicio-delivery') continue;
-    if (!groups.has(product.categoria)) groups.set(product.categoria, []);
-    groups.get(product.categoria).push(product);
+function stapleList(category) {
+  return STAPLES[fold(category)] || STAPLES[fold(category).replace(/[^a-z ]/g, '')] || [];
+}
+
+function nameTokens(product) {
+  const parts = fold(product?.nombre).split(/[^a-z0-9]+/).filter(Boolean);
+  const expanded = NAME_ABBREV[parts[0]];
+  return expanded ? [expanded, ...parts] : parts;
+}
+
+function hasWord(product, word) {
+  const needle = fold(word);
+  const bits = needle.split(' ').filter(Boolean);
+  const tokens = nameTokens(product);
+  if (bits.length > 1) return tokens.join(' ').includes(needle);
+  return tokens.some((token) => token === needle || token === `${needle}s`);
+}
+
+/** Si la caja juntó varias secciones en un rótulo, cada producto vuelve a la suya. */
+export function displayCategory(product) {
+  const category = String(product?.categoria || 'Otros').trim();
+  if (!category.includes('/')) return category;
+  const blob = fold(`${product?.nombre || ''} ${product?.presentacion || ''}`);
+  const padded = ` ${blob.replace(/[^a-z0-9]+/g, ' ')} `;
+  for (const [label, re] of SPLIT_RULES) {
+    if (re.test(padded)) return label;
   }
-  const parts = [];
-  const examples = [];
-  for (const [category, items] of groups) {
-    const words = [];
-    for (const item of items) {
-      const word = String(item.nombre || '').split(/\s+/)[0].toLowerCase();
-      if (word && !words.includes(word)) words.push(word);
-      if (words.length === 5) break;
+  const parts = category.split('/').map((part) => part.trim()).filter(Boolean);
+  return parts.find((part) => /viver/i.test(part)) || parts[0] || 'Otros';
+}
+
+function pickExamples(category, items) {
+  const found = [];
+  for (const staple of stapleList(category)) {
+    if (items.some((item) => (item.stock == null || Number(item.stock) > 0) && hasWord(item, staple))) {
+      found.push(staple);
     }
-    const label = category.toLowerCase();
-    parts.push(words.length ? `${label} (${words.join(', ')}…)` : label);
-    if (examples.length < 3 && items[0]) examples.push(exampleOf(items[0]));
+    if (found.length === 3) break;
   }
-  const sold = parts.length ? `Vendemos ${joinSpanish(parts)}.` : 'Escriba el producto que busca.';
-  const hint = examples.length ? ` Escriba lo que necesita, por ejemplo: ${examples.join(', ')}.` : '';
-  return `${sold}${hint} Puede escribir varios a la vez.`;
+  return found;
+}
+
+function categoryRank(name) {
+  const key = fold(name);
+  const index = CATEGORY_ORDER.findIndex((item) => key.includes(fold(item)));
+  return index === -1 ? CATEGORY_ORDER.length : index;
+}
+
+/** Un solo mensaje para pedir: una línea por categoría, con ejemplos reales. */
+export function shoppingPrompt(products) {
+  const list = (products || []).filter((product) => product?.nombre && product.categoria !== 'politica' && product.sku !== 'servicio-delivery');
+  const groups = new Map();
+  for (const product of list) {
+    const category = displayCategory(product);
+    if (!groups.has(category)) groups.set(category, []);
+    groups.get(category).push(product);
+  }
+  const lines = [...groups.entries()]
+    .map(([category, items]) => ({ category, items, examples: pickExamples(category, items) }))
+    .filter((row) => row.examples.length)
+    .sort((a, b) => categoryRank(a.category) - categoryRank(b.category) || b.items.length - a.items.length)
+    .slice(0, 8)
+    .map((row) => `${categoryEmoji(row.category)} *${row.category}:* ${row.examples.join(', ')}`);
+  const closingWords = ['aceite', 'arroz', 'harina'].filter((word) => list.some((product) => hasWord(product, word)));
+  const closing = closingWords.length
+    ? `Escriba lo que necesita, por ejemplo: ${closingWords.join(', ')}.`
+    : 'Escriba lo que necesita.';
+  const text = [...lines, '', closing].join('\n').trim();
+  return text.length <= 1024 ? text : `${text.slice(0, 1020).trim()}…`;
 }
 
 export function searchEntryMenu(products) {

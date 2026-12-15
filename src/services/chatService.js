@@ -504,7 +504,7 @@ async function produceReply({ phone, displayName, text, history, isNewConversati
   if (isOnlyGreetingOrControl(text) || isGreeting(text)) {
     const opened = openMainMenu();
     const greet = greetingReply(text, isNewConversation, displayName);
-    opened.menu = { ...opened.menu, body: `${greet}\n\n${opened.menu.body}` };
+    opened.menu = { ...opened.menu, body: greet };
     rememberMenu(phone, opened);
     timings.push({ step: 'Gemini', ms: 0, skipped: true });
     timings.push({ step: 'auditor', ms: 0, skipped: true });

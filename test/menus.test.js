@@ -1,6 +1,7 @@
 import './setup.js';
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
+import { buildSeed } from '../data/caja-demo/semilla.js';
 import { getProducts } from '../src/services/catalogService.js';
 import { reduceMenu } from '../src/services/menuFlow.js';
 import {
@@ -9,6 +10,7 @@ import {
   mainMenu,
   menuSpeech,
   parseInteractive,
+  shoppingPrompt,
   productMenu,
   quantityMenu,
   validateMenu,
@@ -94,12 +96,14 @@ describe('menús de WhatsApp', () => {
 
   it('pedir busca por nombre, mi pedido no cobra antes de la boleta, y modificar reemplaza', () => {
     const opened = reduceMenu({ menu: mainMenu(), awaiting: null }, 'menu:pedido', { products, rate, order: { items: [] } });
-    assert.match(opened.text, /víveres/i);
-    assert.match(opened.text, /varios a la vez/i);
+    assert.match(opened.text, /\*Víveres:\*/);
+    assert.match(opened.text, /Escriba lo que necesita, por ejemplo:/);
+    assert.equal(opened.text.includes('víveres /'), false);
     assert.equal(opened.session.awaiting, 'buscar');
     assert.equal(opened.menu.options.some((row) => String(row.id).startsWith('menu:page')), false);
     assert.equal(opened.menu.options.some((row) => String(row.id).startsWith('menu:cat')), false);
-    assert.equal((opened.text.match(/Puede escribir varios/gi) || []).length, 1);
+    assert.equal((opened.text.match(/Escriba lo que necesita/gi) || []).length, 1);
+    assert.ok(opened.text.length <= 1024);
 
     const draft = { items: [{ sku: 'arroz', nombre: 'Arroz', presentacion: '1 kg', precio: 1.9, cantidad: 1 }], lifecycle: 'borrador', address: null };
     const mine = reduceMenu({ menu: mainMenu(), awaiting: null }, 'menu:mipedido', { products, rate, order: draft });
@@ -141,6 +145,31 @@ describe('menús de WhatsApp', () => {
     const summed = reduceMenu({ ...replaced.session, mode: 'add', sku: harina.sku }, 'menu:qty:1', { products: [harina], rate, order: replaced.order });
     assert.equal(summed.order.items[0].cantidad, 2);
     assert.match(summed.text, /Ya tenía 1, ahora lleva 2/);
+  });
+
+  it('la caja de prueba lista categorías distintas y ejemplos conocidos', () => {
+    const seed = buildSeed();
+    const products = [
+      ...seed.articulos.filter((item) => item.precio > 0 && item.stock > 0 && !/^\d+$/.test(item.nombre) && !/delivery/i.test(item.nombre))
+        .map((item) => ({ nombre: item.nombre, categoria: 'Víveres / Limpieza / Ferretería', stock: item.stock })),
+      ...seed.charcuteria.map((item) => ({ nombre: item.nombre, categoria: 'Charcutería', stock: item.stock })),
+      ...seed.verduras.map((item) => ({ nombre: item.nombre, categoria: 'Verduras y frutas', stock: item.stock })),
+      ...seed.limpieza.map((item) => ({ nombre: item.nombre, categoria: 'Limpieza a granel', stock: item.stock })),
+      ...seed.mascotas.map((item) => ({ nombre: item.nombre, categoria: 'Mascotas', stock: item.stock })),
+    ];
+    const text = shoppingPrompt(products);
+    assert.match(text, /🛒 \*Víveres:\* aceite, arroz, harina/);
+    assert.match(text, /🧀 \*Charcutería:\* queso, jamón, mortadela/);
+    assert.match(text, /🥬 \*Verduras y frutas:\* tomate, papa, cebolla/);
+    assert.match(text, /🧴 \*Limpieza a granel:\*/);
+    assert.match(text, /🧼 \*Limpieza:\*/);
+    assert.match(text, /🔧 \*Ferretería:\* tornillo, clavo, bombillo/);
+    assert.equal(text.includes('víveres /'), false);
+    assert.equal(text.includes('acetaminof,') || text.includes('acetaminof '), false);
+    assert.equal(text.includes('toronto'), false);
+    assert.match(text, /Escriba lo que necesita, por ejemplo: aceite, arroz, harina\./);
+    assert.ok(text.split('\n').filter((line) => line.startsWith('🛒') || line.includes('*')).length <= 8);
+    assert.ok(text.length <= 1024);
   });
 });
 
