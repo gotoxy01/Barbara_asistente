@@ -161,8 +161,12 @@ describe('menús de WhatsApp', () => {
     assert.match(text, /🛒 \*Víveres:\* aceite, arroz, harina/);
     assert.match(text, /🧀 \*Charcutería:\* queso, jamón, mortadela/);
     assert.match(text, /🥬 \*Verduras y frutas:\* tomate, papa, cebolla/);
-    assert.match(text, /🧴 \*Limpieza a granel:\*/);
-    assert.match(text, /🧼 \*Limpieza:\*/);
+    assert.match(text, /🧴 \*Limpieza a granel:\* ácido muriático, bicarbonato, suavizante/);
+    assert.match(text, /🧼 \*Limpieza:\* desinfectante, lavaplatos, desengrasante/);
+    const examples = text.split('\n')
+      .filter((line) => /\*[^*]+:\*/.test(line))
+      .flatMap((line) => line.split(/:\*\s*/)[1].split(',').map((word) => word.trim()).filter(Boolean));
+    assert.equal(new Set(examples).size, examples.length);
     assert.match(text, /🔧 \*Ferretería:\* tornillo, clavo, bombillo/);
     assert.equal(text.includes('víveres /'), false);
     assert.equal(text.includes('acetaminof,') || text.includes('acetaminof '), false);
@@ -170,6 +174,22 @@ describe('menús de WhatsApp', () => {
     assert.match(text, /Escriba lo que necesita, por ejemplo: aceite, arroz, harina\./);
     assert.ok(text.split('\n').filter((line) => line.startsWith('🛒') || line.includes('*')).length <= 8);
     assert.ok(text.length <= 1024);
+  });
+
+  it('si dos categorías quedan con los mismos ejemplos, se funden en una línea', () => {
+    const text = shoppingPrompt([
+      { nombre: 'Cloro Nevex', categoria: 'Limpieza', stock: 4 },
+      { nombre: 'Detergente Ace', categoria: 'Limpieza', stock: 4 },
+      { nombre: 'Jabón Protex', categoria: 'Limpieza', stock: 4 },
+      { nombre: 'Cloro a granel', categoria: 'Limpieza a granel', stock: 4 },
+      { nombre: 'Detergente a granel', categoria: 'Limpieza a granel', stock: 4 },
+      { nombre: 'Jabón azul a granel', categoria: 'Limpieza a granel', stock: 4 },
+    ]);
+    const lines = text.split('\n').filter((line) => /\*[^*]+:\*/.test(line));
+    assert.equal(lines.length, 1);
+    assert.match(lines[0], /cloro, detergente, jabón/);
+    const examples = lines.flatMap((line) => line.split(/:\*\s*/)[1].split(',').map((word) => word.trim()));
+    assert.equal(new Set(examples).size, examples.length);
   });
 });
 

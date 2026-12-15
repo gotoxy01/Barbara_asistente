@@ -175,8 +175,8 @@ const STAPLES = {
   viveres: ['aceite', 'arroz', 'harina', 'azúcar', 'café', 'pasta', 'leche'],
   charcuteria: ['queso', 'jamón', 'mortadela'],
   'verduras y frutas': ['tomate', 'papa', 'cebolla', 'plátano', 'cambur'],
-  'limpieza a granel': ['cloro', 'detergente', 'jabón'],
-  limpieza: ['cloro', 'detergente', 'jabón', 'desinfectante'],
+  'limpieza a granel': ['ácido muriático', 'bicarbonato', 'suavizante', 'cloro', 'detergente', 'jabón'],
+  limpieza: ['desinfectante', 'lavaplatos', 'papel higiénico', 'desengrasante', 'suavizante', 'cloro', 'detergente', 'jabón'],
   ferreteria: ['tornillo', 'clavo', 'bombillo', 'martillo'],
   farmacia: ['acetaminofén', 'ibuprofeno', 'loratadina'],
   mascotas: ['dog chow', 'gatsy', 'arena'],
@@ -218,15 +218,25 @@ export function displayCategory(product) {
   return parts.find((part) => /viver/i.test(part)) || parts[0] || 'Otros';
 }
 
-function pickExamples(category, items) {
+function inStock(item) {
+  return item.stock == null || Number(item.stock) > 0;
+}
+
+function pickExamples(category, items, used) {
   const found = [];
   for (const staple of stapleList(category)) {
-    if (items.some((item) => (item.stock == null || Number(item.stock) > 0) && hasWord(item, staple))) {
-      found.push(staple);
-    }
+    if (used.has(fold(staple))) continue;
+    if (items.some((item) => inStock(item) && hasWord(item, staple))) found.push(staple);
     if (found.length === 3) break;
   }
   return found;
+}
+
+function mergeLabel(names) {
+  const sorted = [...names].sort((a, b) => fold(a).length - fold(b).length);
+  const short = sorted[0];
+  if (names.every((name) => fold(name).includes(fold(short)))) return short;
+  return names.join(' y ');
 }
 
 function categoryRank(name) {
@@ -244,12 +254,31 @@ export function shoppingPrompt(products) {
     if (!groups.has(category)) groups.set(category, []);
     groups.get(category).push(product);
   }
-  const lines = [...groups.entries()]
-    .map(([category, items]) => ({ category, items, examples: pickExamples(category, items) }))
-    .filter((row) => row.examples.length)
-    .sort((a, b) => categoryRank(a.category) - categoryRank(b.category) || b.items.length - a.items.length)
-    .slice(0, 8)
-    .map((row) => `${categoryEmoji(row.category)} *${row.category}:* ${row.examples.join(', ')}`);
+  const used = new Set();
+  const ranked = [...groups.entries()]
+    .sort((a, b) => categoryRank(a[0]) - categoryRank(b[0]) || b[1].length - a[1].length);
+  const rows = [];
+  for (const [category, items] of ranked) {
+    const available = stapleList(category).filter((word) => items.some((item) => inStock(item) && hasWord(item, word)));
+    const examples = pickExamples(category, items, used);
+    if (!examples.length) {
+      const host = rows.find((row) => available.some((word) => row.examples.some((example) => fold(example) === fold(word))));
+      if (host && !host.categories.includes(category)) host.categories.push(category);
+      continue;
+    }
+    for (const example of examples) used.add(fold(example));
+    const twin = rows.find((row) => row.examples.join('|') === examples.join('|'));
+    if (twin) {
+      if (!twin.categories.includes(category)) twin.categories.push(category);
+      continue;
+    }
+    rows.push({ categories: [category], examples });
+    if (rows.length === 8) break;
+  }
+  const lines = rows.map((row) => {
+    const category = mergeLabel(row.categories);
+    return `${categoryEmoji(category)} *${category}:* ${row.examples.join(', ')}`;
+  });
   const closingWords = ['aceite', 'arroz', 'harina'].filter((word) => list.some((product) => hasWord(product, word)));
   const closing = closingWords.length
     ? `Escriba lo que necesita, por ejemplo: ${closingWords.join(', ')}.`
